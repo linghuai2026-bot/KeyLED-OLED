@@ -1,31 +1,31 @@
 /* SSD1306 兼容的 128x64 OLED 驱动（软件 IIC：SCL = P1.5，SDA = P1.4）
  *
- * 这一版只改了“抗干扰”三件事，显示逻辑（字模、坐标、清屏）与原来完全一致：
- *   1) 总线放慢：每次电平变化后留 OLED_IIC_DELAY_US，长杜邦线上也能采稳；
- *   2) 每条 IIC 事务都看 ACK，没有应答就整条重发（最多 OLED_RETRY 次）；
- *   3) 初始化命令整张表一次发完，先清显存、最后才发 0xAF 开显示。
- *      原来 0xAF 是命令表最后一条，前面任何一条没应答，屏已被点亮、
- *      但显存从来没被清过，上电残留的数据就是满屏“雪花”。
+ * 抗干扰与恢复：
+ *   1) 总线放慢：每次电平变化后留 OLED_IIC_DELAY_US；
+ *   2) 每条 IIC 事务看 ACK，失败整条重发（最多 OLED_RETRY 次）；
+ *   3) 先清显存、最后才发 0xAF 开显示；
+ *   4) 开漏前先开内部上拉（逐飞 GPO_OPEN_DRAIN 不置 PxPU）；
+ *   5) 运行中恢复用短 settle，避免主循环被 100ms 堵住像死机。
  *
  * 控制器参考：https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf
  */
 #include "zf_common_headfile.h"
 #include "oled_test.h"
 
-#define OLED_IIC_DELAY_US   8       /* 软件 IIC 半周期，8us 约 60kHz，稳且不算慢 */
+#define OLED_IIC_DELAY_US   8       /* 软件 IIC 半周期，8us 约 60kHz */
 #define OLED_RETRY          3       /* 单条事务最多重发次数 */
+#define OLED_SETTLE_COLD_MS 20u     /* 上电初始化等待 */
+#define OLED_SETTLE_FAST_MS 5u      /* 运行中恢复等待 */
 
 static uint8 test_oled_addr;        /* 实际应答的 7 位地址：0x3C 或 0x3D */
 static uint8 test_oled_ok;          /* 1 = 屏在线且已初始化，0 = 掉线 */
 
-/* 128 个 0，清屏时整页一次发完（比一个字节一个字节发可靠得多） */
+/* 128 个 0，清屏时整页一次发完 */
 static uint8 oled_zero_buf[128];
 
-/* 单独一条 0xAF：清完显存之后才开显示 */
 static const uint8 oled_cmd_af[1] = {0xAF};
 
-/* 初始化命令表：一次事务发完，中途不会被打断。
-   注意这里故意不放 0xAF，等显存清干净再开显示。 */
+/* 初始化命令表：故意不放 0xAF，等显存清干净再开显示 */
 static const uint8 oled_init_cmds[] =
 {
     0xAE,               /* 关显示 */
@@ -54,7 +54,16 @@ static void test_iic_delay(void)
     system_delay_us(OLED_IIC_DELAY_US);
 }
 
-/* 释放 SCL 并等它真的变高（开漏输出靠上拉，长线上要等上升沿） */
+/* 先开内部上拉，再切开漏：GPO_OPEN_DRAIN 只改模式位，不置 PxPU */
+static void oled_bus_gpio_init(void)
+{
+    gpio_init(IO_P14, GPI, 1, GPI_PULL_UP);     /* SDA */
+    gpio_init(IO_P15, GPI, 1, GPI_PULL_UP);     /* SCL */
+    gpio_init(IO_P14, GPO, 1, GPO_OPEN_DRAIN);
+    gpio_init(IO_P15, GPO, 1, GPO_OPEN_DRAIN);
+}
+
+/* 释放 SCL 并等它真的变高 */
 static uint8 test_iic_high(void)
 {
     uint8 timeout;
@@ -125,9 +134,6 @@ static uint8 test_iic_byte(uint8 value)
 
 /*-------------------------------------------------------------------------------------------------------------------
 * 函数简介     一次完整的 IIC 写事务
-* 参数         control 0x00 = 后面是命令，0x40 = 后面是显存数据
-* 参数         buf/len 要发送的内容
-* 返回         1 = 全部字节都应答了；0 = 中途失败
 *------------------------------------------------------------------------------------------------------------------*/
 static uint8 test_oled_write(uint8 control, const uint8 *buf, uint8 len)
 {
@@ -144,7 +150,6 @@ static uint8 test_oled_write(uint8 control, const uint8 *buf, uint8 len)
     return ok;
 }
 
-/* 带重发的写事务：一次没应答就重来，避免偶发干扰把整屏弄花 */
 static uint8 test_oled_write_retry(uint8 control, const uint8 *buf, uint8 len)
 {
     uint8 n;
@@ -157,7 +162,6 @@ static uint8 test_oled_write_retry(uint8 control, const uint8 *buf, uint8 len)
     return 0;
 }
 
-/* 探测某个地址上有没有器件应答 */
 static uint8 test_oled_probe(uint8 address)
 {
     uint8 ok;
@@ -169,7 +173,7 @@ static uint8 test_oled_probe(uint8 address)
 }
 
 /*-------------------------------------------------------------------------------------------------------------------
-* 函数简介     把 8 页显存全部写 0（屏还处于关显示状态，不会闪）
+* 函数简介     把 8 页显存全部写 0
 *------------------------------------------------------------------------------------------------------------------*/
 static uint8 oled_clear_ram(void)
 {
@@ -178,9 +182,9 @@ static uint8 oled_clear_ram(void)
 
     for(page = 0; page < 8; page++)
     {
-        pos[0] = (uint8)(0xB0 | page);  /* 选中第 page 页 */
-        pos[1] = 0x00;                  /* 列地址低 4 位 = 0 */
-        pos[2] = 0x10;                  /* 列地址高 4 位 = 0 */
+        pos[0] = (uint8)(0xB0 | page);
+        pos[1] = 0x00;
+        pos[2] = 0x10;
         if(!test_oled_write_retry(0x00, pos, 3)) { return 0; }
         if(!test_oled_write_retry(0x40, oled_zero_buf, 128)) { return 0; }
     }
@@ -188,19 +192,19 @@ static uint8 oled_clear_ram(void)
 }
 
 /*-------------------------------------------------------------------------------------------------------------------
-* 函数简介     OLED 初始化
-* 说明         先探测地址，再整表下发命令、清显存，最后开显示；
-*              任一环节失败就整体重来，最多 OLED_RETRY 轮。
+* 函数简介     初始化核心：settle_ms 区分上电与运行中恢复
 *------------------------------------------------------------------------------------------------------------------*/
-void OLED_Init(void)
+static void oled_init_core(uint16 settle_ms)
 {
     uint8 try, ok;
     uint16 i;
 
     test_oled_ok = 0;
-    gpio_init(IO_P15, GPO, 1, GPO_OPEN_DRAIN);  /* SCL */
-    gpio_init(IO_P14, GPO, 1, GPO_OPEN_DRAIN);  /* SDA */
-    system_delay_ms(100);
+    oled_bus_gpio_init();
+    if(settle_ms > 0)
+    {
+        system_delay_ms(settle_ms);
+    }
 
     for(i = 0; i < 128; i++)
     {
@@ -221,7 +225,7 @@ void OLED_Init(void)
         ok = test_oled_write_retry(0x00, oled_init_cmds, (uint8)sizeof(oled_init_cmds));
         ok &= oled_clear_ram();
         if(ok) { break; }
-        system_delay_ms(20);
+        system_delay_ms(5);
     }
 
     if(!ok)
@@ -231,8 +235,23 @@ void OLED_Init(void)
     }
 
     test_oled_ok = 1;
-    test_oled_write_retry(0x00, oled_cmd_af, 1);        /* 显存清干净了才开显示 */
+    if(!test_oled_write_retry(0x00, oled_cmd_af, 1))
+    {
+        test_oled_ok = 0;
+        printf("OLED addr=%02X display-on fail\r\n", (uint16)test_oled_addr);
+        return;
+    }
     printf("OLED addr=%02X ok\r\n", (uint16)test_oled_addr);
+}
+
+void OLED_Init(void)
+{
+    oled_init_core(OLED_SETTLE_COLD_MS);
+}
+
+void OLED_RecoverInit(void)
+{
+    oled_init_core(OLED_SETTLE_FAST_MS);
 }
 
 uint8 OLED_IsReady(void)
@@ -240,17 +259,18 @@ uint8 OLED_IsReady(void)
     return test_oled_ok;
 }
 
-/* 补发 0xAF：SSD1306 被掉电抖动复位后会回到“关显示”状态，
-   但这时它照样 ACK，OLED_IsReady() 仍返回 1，光看标志位发现不了。 */
-void OLED_DisplayOn(void)
+/* 补发 0xAF：被复位成关显示时仍可能 ACK，需靠这条命令拉回 */
+uint8 OLED_DisplayOn(void)
 {
-    if(!test_oled_ok) { return; }
-    if(!test_oled_write_retry(0x00, oled_cmd_af, 1)) { test_oled_ok = 0; }
+    if(!test_oled_ok) { return 0; }
+    if(!test_oled_write_retry(0x00, oled_cmd_af, 1))
+    {
+        test_oled_ok = 0;
+        return 0;
+    }
+    return 1;
 }
 
-/*-------------------------------------------------------------------------------------------------------------------
-* 函数简介     设置“页 + 列”地址
-*------------------------------------------------------------------------------------------------------------------*/
 static uint8 OLED_SetPosition(uint8 column, uint8 page)
 {
     uint8 pos[3];
@@ -261,16 +281,12 @@ static uint8 OLED_SetPosition(uint8 column, uint8 page)
     return test_oled_write_retry(0x00, pos, 3);
 }
 
-/*-------------------------------------------------------------------------------------------------------------------
-* 函数简介     清屏（对外接口，掉线时直接返回，不阻塞）
-*------------------------------------------------------------------------------------------------------------------*/
 void OLED_Clear(void)
 {
     if(!test_oled_ok) { return; }
     if(!oled_clear_ram()) { test_oled_ok = 0; }
 }
 
-/* column 为字符列 0..15；row 为像素页 0..6，一个字符占两页 */
 void OLED_ShowChar(uint8 column, uint8 row, uint8 character)
 {
     uint8 half, x, y, value, col_buf[8];
@@ -286,7 +302,6 @@ void OLED_ShowChar(uint8 column, uint8 row, uint8 character)
             return;
         }
 
-        /* 字模是“逐行式、bit0 在最左列”，要转成 SSD1306 的“一列一个字节” */
         for(x = 0; x < 8; x++)
         {
             value = 0;
@@ -312,6 +327,7 @@ void OLED_ShowString(uint8 column, uint8 row, char *text)
 {
     while(*text && column < 16)
     {
+        if(!test_oled_ok) { return; }
         OLED_ShowChar(column, row, (uint8)(*text));
         column++;
         text++;

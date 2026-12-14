@@ -12,11 +12,10 @@ void My_OLED_Init(void);
 /* OLED 掉线 / 被复位自恢复；返回 1 表示刚恢复、需要重画一次 */
 uint8 OLED_Watchdog(void);
 
+/* 刷新屏幕：成功返回 1，失败返回 0（此时不要更新显示缓存） */
+uint8 OLED_Refresh(run_mode_t mode, speed_mode_t speed, uint8 key);
 
-/* 刷新屏幕：第 1 行模式、第 2 行速度档位、第 3 行按键状态 */
-void OLED_Refresh(run_mode_t mode, speed_mode_t speed, uint8 key);
-
-/* 模式/档位的中文说明名，供 OLED 与串口打印共用 */
+/* 模式/档位名称，供 OLED 与串口打印共用 */
 char *Mode_Name(run_mode_t mode);
 char *Speed_Name(speed_mode_t speed);
 

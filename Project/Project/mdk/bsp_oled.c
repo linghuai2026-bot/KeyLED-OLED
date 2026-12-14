@@ -11,13 +11,9 @@
 uint8  last_key       = 0;
 uint16 display_timer  = 0;
 
-
 /*-------------------------------------------------------------------------------------------------------------------
 * 函数简介     把字符串用空格补齐到固定宽度
-* 参数         buf    待补齐的缓冲区
-* 参数         width  目标宽度（字符数）
-* 说明         SSD1306 内存不会自动清除，长字串换短字串时会残留，
-*              所以每行都按固定宽度重写
+* 说明         SSD1306 显存不会自动清除，长字串换短字串时会残留
 *------------------------------------------------------------------------------------------------------------------*/
 static void oled_pad(char *buf, uint8 width)
 {
@@ -35,9 +31,6 @@ static void oled_pad(char *buf, uint8 width)
     buf[len] = '\0';
 }
 
-/*-------------------------------------------------------------------------------------------------------------------
-* 函数简介     模式名称
-*------------------------------------------------------------------------------------------------------------------*/
 char *Mode_Name(run_mode_t mode)
 {
     switch(mode)
@@ -53,9 +46,6 @@ char *Mode_Name(run_mode_t mode)
     }
 }
 
-/*-------------------------------------------------------------------------------------------------------------------
-* 函数简介     速度档位名称
-*------------------------------------------------------------------------------------------------------------------*/
 char *Speed_Name(speed_mode_t speed)
 {
     switch(speed)
@@ -71,27 +61,15 @@ char *Speed_Name(speed_mode_t speed)
 *------------------------------------------------------------------------------------------------------------------*/
 void My_OLED_Init(void)
 {
-    /* 先按“上拉输入”打开 STC 内部上拉，再切成开漏。
-       逐飞库的 GPO_OPEN_DRAIN 分支只改 PnM1/PnM0，不会置 PxPU；
-       模块板载上拉若缺失或虚焊，总线就永远拉不高。 */
-    gpio_init(IO_P14, GPI, 1, GPI_PULL_UP);
-    gpio_init(IO_P15, GPI, 1, GPI_PULL_UP);
-    gpio_init(IO_P14, GPO, 1, GPO_OPEN_DRAIN);
-    gpio_init(IO_P15, GPO, 1, GPO_OPEN_DRAIN);
-
+    /* 总线上下拉在 OLED_Init / OLED_RecoverInit 内统一完成 */
     OLED_Init();
-    OLED_Clear();
 }
 
 /*-------------------------------------------------------------------------------------------------------------------
 * 函数简介     OLED 掉线 / 被复位后的自恢复
-* 返回         1 = 本次刚恢复，主循环需要强制重画一次；0 = 无需处理
-* 说明         两种“黑屏但程序还在跑”的情况：
-*             1) 某次 I2C 收到 NACK -> test_oled_ok = 0 -> 之后所有显示函数静默返回；
-*             2) 供电或接触抖一下 -> SSD1306 复位成关显示(0xAE)且显存被清空，
-*                此时它照样 ACK，OLED_IsReady() 仍然返回 1，光看标志位发现不了。
-*             所以每 OLED_RECOVER_MS 做一次：补发 0xAF 并让主循环重画一遍；
-*             真的掉线了就整个重新初始化。
+* 返回         1 = 本次刚完成恢复，主循环需要强制重画；0 = 无需重画
+* 说明         健康时只补发 0xAF，不再每 2s 整屏重刷（那会放大软件 I2C 偶发失败）。
+*             DisplayOn 失败或已掉线时，走短 settle 的 OLED_RecoverInit。
 *------------------------------------------------------------------------------------------------------------------*/
 #define OLED_AUTO_RECOVER   1
 #define OLED_RECOVER_MS     2000u
@@ -108,15 +86,17 @@ uint8 OLED_Watchdog(void)
 
     if(OLED_IsReady())
     {
-        OLED_DisplayOn();                   /* 兜住“被复位成关显示” */
-        return 1;                           /* 兜住“显存被清空”：重画一次 */
+        if(OLED_DisplayOn())
+        {
+            return 0;                   /* 健康：只保活显示，不强迫重画 */
+        }
+        /* DisplayOn 失败：落到下面做快速恢复 */
     }
 
-    OLED_Init();                            /* 真的掉线了：重新初始化 */
+    OLED_RecoverInit();
     if(OLED_IsReady())
     {
-        OLED_Clear();
-        return 1;
+        return 1;                       /* 恢复成功：通知主循环重画 */
     }
     return 0;
 #else
@@ -126,19 +106,23 @@ uint8 OLED_Watchdog(void)
 
 /*-------------------------------------------------------------------------------------------------------------------
 * 函数简介     刷新三行显示
-* 参数         mode 运行模式，speed 速度档位，key 按键状态（0 表示已恢复）
+* 返回         1 = 三行都写完且仍在线；0 = 中途掉线或本来就未就绪
 *------------------------------------------------------------------------------------------------------------------*/
-void OLED_Refresh(run_mode_t mode, speed_mode_t speed, uint8 key)
+uint8 OLED_Refresh(run_mode_t mode, speed_mode_t speed, uint8 key)
 {
     char str_buf[17];
+
+    if(!OLED_IsReady()) { return 0; }
 
     sprintf(str_buf, "Mode: %s", Mode_Name(mode));
     oled_pad(str_buf, 14);
     OLED_ShowString(0, 0, str_buf);
+    if(!OLED_IsReady()) { return 0; }
 
     sprintf(str_buf, "Speed: %s", Speed_Name(speed));
     oled_pad(str_buf, 14);
     OLED_ShowString(0, 2, str_buf);
+    if(!OLED_IsReady()) { return 0; }
 
     if(0 != key)
     {
@@ -150,4 +134,7 @@ void OLED_Refresh(run_mode_t mode, speed_mode_t speed, uint8 key)
     }
     oled_pad(str_buf, 14);
     OLED_ShowString(0, 4, str_buf);
+    if(!OLED_IsReady()) { return 0; }
+
+    return 1;
 }

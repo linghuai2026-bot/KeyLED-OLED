@@ -126,7 +126,12 @@ void main(void)
     tim0_irq_handler = My_Timer_Task;
 
     LED_Control(current_mode);
-    OLED_Refresh(current_mode, current_speed, last_key);
+    if(OLED_Refresh(current_mode, current_speed, last_key))
+    {
+        oled_mode  = (uint8)current_mode;
+        oled_speed = (uint8)current_speed;
+        oled_key   = last_key;
+    }
     printf("STC32G exam start\r\n");
 
     while(1)
@@ -174,7 +179,8 @@ void main(void)
         }
 
         LED_Control(current_mode);
-        /* 每 2 秒补一次 0xAF 并重画：兜住“抖一下就被复位/清空”导致的永久黑屏 */
+
+        /* 健康时只补发 0xAF；真正恢复成功才清空缓存强制重画 */
         if(OLED_Watchdog())
         {
             oled_mode  = 0xFF;
@@ -182,15 +188,16 @@ void main(void)
             oled_key   = 0xFF;
         }
 
-
-        /* 显示内容变化时才刷屏，避免软件 IIC 每圈都整屏重写 */
+        /* 内容变化才刷屏；只有刷成功才更新缓存，失败下一圈继续重试 */
         shown_key = (display_timer > 0) ? last_key : 0;
         if((shown_key != oled_key) || ((uint8)current_mode != oled_mode) || ((uint8)current_speed != oled_speed))
         {
-            oled_key   = shown_key;
-            oled_mode  = (uint8)current_mode;
-            oled_speed = (uint8)current_speed;
-            OLED_Refresh(current_mode, current_speed, shown_key);
+            if(OLED_Refresh(current_mode, current_speed, shown_key))
+            {
+                oled_key   = shown_key;
+                oled_mode  = (uint8)current_mode;
+                oled_speed = (uint8)current_speed;
+            }
         }
 
         /* 每 500ms 串口打印一次当前状态，便于现场演示串口通信 */
