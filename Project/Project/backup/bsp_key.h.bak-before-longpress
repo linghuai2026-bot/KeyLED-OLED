@@ -1,0 +1,12 @@
+#ifndef _BSP_KEY_H_
+#define _BSP_KEY_H_
+
+#include "zf_common_headfile.h"
+#include "app_config.h"
+
+/* 按键扫描：返回 0 表示无键按下，1~6 表示第几个按键 */
+uint8 Key_Scan(void);
+
+void My_Key_Init(void);
+
+#endif

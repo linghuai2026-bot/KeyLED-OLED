@@ -1,0 +1,37 @@
+#ifndef _APP_CONFIG_H_
+#define _APP_CONFIG_H_
+
+#include "zf_common_headfile.h"
+
+typedef enum {
+    MODE_NONE = 0,
+    MODE_FORWARD,   
+    MODE_REVERSE,   
+    MODE_ODD,       
+    MODE_EVEN,      
+    MODE_BREATH     
+} run_mode_t;
+
+typedef enum {
+    SPEED_MID = 0,
+    SPEED_LOW,
+    SPEED_HIGH
+} speed_mode_t;
+
+extern run_mode_t current_mode;
+extern speed_mode_t current_speed;
+extern uint8_t last_key;
+
+extern uint16_t display_timer;  
+extern uint8_t run_index;       
+extern uint16_t pwm_duty;       
+extern int8_t pwm_dir;          
+
+void My_LED_Init(void);
+void LED_Control(run_mode_t mode, speed_mode_t speed);
+void My_Key_Init(void);
+uint8_t Key_Scan(void);
+void My_OLED_Init(void);
+void OLED_Refresh(run_mode_t mode, speed_mode_t speed, uint8_t key);
+
+#endif

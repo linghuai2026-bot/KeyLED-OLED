@@ -1,0 +1,38 @@
+C251 COMPILER V5.60.0,  gpio                                                               08/12/26  22:26:27  PAGE 1   
+
+
+C251 COMPILER V5.60.0, COMPILATION OF MODULE gpio
+OBJECT MODULE PLACED IN .\out_file\gpio.obj
+COMPILER INVOKED BY: D:\keil-5\C251\BIN\C251.EXE gpio.c LARGE NOALIAS WARNINGLEVEL(3) OPTIMIZE(0,SIZE) BROWSE INCDIR(..\
+                    -..\libraries\zf_common;..\..\libraries\zf_components;..\..\libraries\zf_device;..\..\libraries\zf_driver;..\user;..\code
+                    -) DEBUG PRINT(.\out_file\gpio.lst) TABS(2) OBJECT(.\out_file\gpio.obj) 
+
+stmt  level    source
+
+    1          /* 本文件目前没有独立实现：GPIO 的初始化与读写都封装在 bsp_led.c / bsp_key.c 中。
+    2             保留本文件是为了不改动工程的文件分组，后续如需单独放 GPIO 封装可直接写在这里。 */
+    3          #include "zf_common_headfile.h"
+
+
+Module Information          Static   Overlayable
+------------------------------------------------
+  code size            =    ------     ------
+  ecode size           =    ------     ------
+  data size            =    ------     ------
+  idata size           =    ------     ------
+  pdata size           =    ------     ------
+  xdata size           =    ------     ------
+  xdata-const size     =    ------     ------
+  edata size           =    ------     ------
+  bit size             =    ------     ------
+  ebit size            =    ------     ------
+  bitaddressable size  =    ------     ------
+  ebitaddressable size =    ------     ------
+  far data size        =    ------     ------
+  huge data size       =    ------     ------
+  const size           =    ------     ------
+  hconst size          =    ------     ------
+End of Module Information.
+
+
+C251 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

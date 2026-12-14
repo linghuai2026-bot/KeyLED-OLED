@@ -1,0 +1,257 @@
+C251 COMPILER V5.60.0,  main                                                               08/12/26  22:26:29  PAGE 1   
+
+
+C251 COMPILER V5.60.0, COMPILATION OF MODULE main
+OBJECT MODULE PLACED IN .\out_file\main.obj
+COMPILER INVOKED BY: D:\keil-5\C251\BIN\C251.EXE ..\user\main.c LARGE NOALIAS WARNINGLEVEL(3) OPTIMIZE(0,SIZE) BROWSE IN
+                    -CDIR(..\..\libraries\zf_common;..\..\libraries\zf_components;..\..\libraries\zf_device;..\..\libraries\zf_driver;..\user
+                    -;..\code) DEBUG PRINT(.\out_file\main.lst) TABS(2) OBJECT(.\out_file\main.obj) 
+
+stmt  level    source
+
+    1          /********************************************************************************************************
+             -*************
+    2          * 文件名称          main.c
+    3          * 功能说明          主程序：初始化 + 1ms 定时任务 + 主循环事件处理
+    4          *                   1) 1ms 定时器中断里做按键扫描（含消抖、长短按判定）、灯位置推进、呼吸灯调光
+    5          *                   2) 主循环只处理"事件"：取按键事件改模式，刷新 LED 与 OLED，定时打印串口
+    6          *********************************************************************************************************
+             -***********/
+    7          #include "zf_common_headfile.h"
+    8          #include "app_config.h"
+    9          
+   10          /* 系统毫秒计数，供主循环做非阻塞定时（串口打印节拍） */
+   11          volatile uint32 g_ms_tick = 0;
+   12          
+   13          /*-------------------------------------------------------------------------------------------------------
+             -------------
+   14          * 函数简介     1ms 定时器中断任务
+   15          * 说明         函数指针 tim0_irq_handler 指向本函数，由 TM0_IRQHandler 每 1ms 调用
+   16          *--------------------------------------------------------------------------------------------------------
+             -----------*/
+   17          void My_Timer_Task(void)
+   18          {
+   19   1          static uint16 run_delay_cnt = 0;                       /* 跑马灯节拍计数 */
+   20   1          static uint16 flash_cnt     = 0;                       /* 闪烁半周期计数 */
+   21   1          uint16 target_delay = 500;                             /* 中速 500ms 走一格 */
+   22   1      
+   23   1          g_ms_tick++;
+   24   1      
+   25   1          /* 按键扫描放在定时器中断里，禁止 delay 消抖 */
+   26   1          Key_Tick();
+   27   1      
+   28   1          /* 按键状态显示 3s 倒计时，到点恢复显示 0 */
+   29   1          if(display_timer > 0)
+   30   1          {
+   31   2              display_timer--;
+   32   2              if(0 == display_timer)
+   33   2              {
+   34   3                  last_key = 0;
+   35   3              }
+   36   2          }
+   37   1      
+   38   1          /* 三档速度：低速 800ms/格，中速 500ms/格，高速 200ms/格 */
+   39   1          switch(current_speed)
+   40   1          {
+   41   2              case SPEED_LOW:     target_delay = 800; break;
+   42   2              case SPEED_HIGH:    target_delay = 200; break;
+   43   2              default:            target_delay = 500; break;
+   44   2          }
+   45   1      
+   46   1          if(MODE_FLASH == current_mode)
+   47   1          {
+   48   2              /* 附加题：8 灯整体亮灭，500ms 翻转一次相位 */
+   49   2              flash_cnt++;
+   50   2              if(flash_cnt >= 500)
+   51   2              {
+   52   3                  flash_cnt = 0;
+   53   3                  flash_on  = (uint8)(0 == flash_on);
+C251 COMPILER V5.60.0,  main                                                               08/12/26  22:26:29  PAGE 2   
+
+   54   3              }
+   55   2          }
+   56   1          else if(MODE_HOLD == current_mode)
+   57   1          {
+   58   2              /* 附加题：停在当前位置，灯位置不推进 */
+   59   2          }
+   60   1          else
+   61   1          {
+   62   2              /* 跑马灯 / 奇偶灯：按节拍推进灯位置 */
+   63   2              run_delay_cnt++;
+   64   2              if(run_delay_cnt >= target_delay)
+   65   2              {
+   66   3                  run_delay_cnt = 0;
+   67   3                  if(MODE_REVERSE == current_mode)
+   68   3                  {
+   69   4                      if(0 == run_index) { run_index = 7; }
+   70   4                      else               { run_index--; }
+   71   4                  }
+   72   3                  else
+   73   3                  {
+   74   4                      run_index++;
+   75   4                      if(run_index >= 8) { run_index = 0; }
+   76   4                  }
+   77   3              }
+   78   2          }
+   79   1      
+   80   1          /* 呼吸灯：占空比 0~10000 来回扫，每 ms 变 50，约 0.2s 到顶 */
+   81   1          if(MODE_BREATH == current_mode)
+   82   1          {
+   83   2              if(pwm_dir > 0)
+   84   2              {
+   85   3                  pwm_duty += 50;
+   86   3                  if(pwm_duty >= 10000)
+   87   3                  {
+   88   4                      pwm_duty = 10000;
+   89   4                      pwm_dir  = -1;
+   90   4                  }
+   91   3              }
+   92   2              else
+   93   2              {
+   94   3                  if(pwm_duty >= 50) { pwm_duty -= 50; }
+   95   3                  else               { pwm_duty = 0; }
+   96   3                  if(0 == pwm_duty)
+   97   3                  {
+   98   4                      pwm_dir = 1;
+   99   4                  }
+  100   3              }
+  101   2          }
+  102   1      }
+  103          
+  104          /*-------------------------------------------------------------------------------------------------------
+             -------------
+  105          * 函数简介     主函数
+  106          *--------------------------------------------------------------------------------------------------------
+             -----------*/
+  107          void main(void)
+  108          {
+  109   1          uint8  key_num;                 /* 短按事件 */
+  110   1          uint8  long_num;                /* 长按事件 */
+  111   1          uint8  shown_key;               /* 当前应显示的按键状态 */
+  112   1          uint8  oled_mode  = 0xFF;       /* OLED 上次显示的内容，用于变化才刷新 */
+  113   1          uint8  oled_speed = 0xFF;
+  114   1          uint8  oled_key   = 0xFF;
+  115   1          uint32 print_tick = 0;          /* 串口打印节拍 */
+  116   1          uint32 now_tick;                /* 当前毫秒计数的快照 */
+  117   1      
+C251 COMPILER V5.60.0,  main                                                               08/12/26  22:26:29  PAGE 3   
+
+  118   1          clock_init(SYSTEM_CLOCK_30M);
+  119   1          debug_init();                   /* 串口调试口 UART1，115200 */
+  120   1      
+  121   1          My_Key_Init();
+  122   1          My_LED_Init();
+  123   1          My_OLED_Init();
+  124   1      
+  125   1          pit_ms_init(TIM0_PIT, 1);       /* TIM0 1ms 周期中断 */
+  126   1          tim0_irq_handler = My_Timer_Task;
+  127   1      
+  128   1          LED_Control(current_mode);
+  129   1          OLED_Refresh(current_mode, current_speed, last_key);
+  130   1          printf("STC32G exam start\r\n");
+  131   1      
+  132   1          while(1)
+  133   1          {
+  134   2              key_num  = Key_Get_Event();
+  135   2              long_num = Key_Get_LongEvent();
+  136   2      
+  137   2              if(0 != long_num)
+  138   2              {
+  139   3                  /* 附加题：长按优先，且松开时不会再触发短按功能，与基础题互不冲突 */
+  140   3                  last_key      = long_num;
+  141   3                  display_timer = 3000;
+  142   3      
+  143   3                  if(1 == long_num)                       /* key1 长按：8 灯交替闪烁 */
+  144   3                  {
+  145   4                      current_mode = MODE_FLASH;
+  146   4                      flash_on     = 1;
+  147   4                  }
+  148   3                  else if(2 == long_num)                  /* key2 长按：灯停在当前位置 */
+  149   3                  {
+  150   4                      current_mode = MODE_HOLD;
+  151   4                  }
+  152   3              }
+  153   2              else if(0 != key_num)
+  154   2              {
+  155   3                  last_key      = key_num;
+  156   3                  display_timer = 3000;
+  157   3      
+  158   3                  switch(key_num)
+  159   3                  {
+  160   4                      case 1: current_mode = MODE_FORWARD; break;
+  161   4                      case 2: current_mode = MODE_REVERSE; break;
+  162   4                      case 3: current_mode = MODE_ODD;     break;
+  163   4                      case 4: current_mode = MODE_EVEN;    break;
+  164   4                      case 5:                              /* 三档速度循环：中 -> 低 -> 高 -> 中 */
+  165   4                      {
+  166   5                          if(SPEED_MID == current_speed)       { current_speed = SPEED_LOW; }
+  167   5                          else if(SPEED_LOW == current_speed)  { current_speed = SPEED_HIGH; }
+  168   5                          else                                 { current_speed = SPEED_MID; }
+  169   5                          break;
+  170   5                      }
+  171   4                      case 6: current_mode = MODE_BREATH;  break;
+  172   4                      default: break;
+  173   4                  }
+  174   3              }
+  175   2      
+  176   2              LED_Control(current_mode);
+  177   2              /* 每 2 秒补一次 0xAF 并重画：兜住“抖一下就被复位/清空”导致的永久黑屏 */
+  178   2              if(OLED_Watchdog())
+  179   2              {
+  180   3                  oled_mode  = 0xFF;
+  181   3                  oled_speed = 0xFF;
+  182   3                  oled_key   = 0xFF;
+  183   3              }
+C251 COMPILER V5.60.0,  main                                                               08/12/26  22:26:29  PAGE 4   
+
+  184   2      
+  185   2      
+  186   2              /* 显示内容变化时才刷屏，避免软件 IIC 每圈都整屏重写 */
+  187   2              shown_key = (display_timer > 0) ? last_key : 0;
+  188   2              if((shown_key != oled_key) || ((uint8)current_mode != oled_mode) || ((uint8)current_speed != oled
+             -_speed))
+  189   2              {
+  190   3                  oled_key   = shown_key;
+  191   3                  oled_mode  = (uint8)current_mode;
+  192   3                  oled_speed = (uint8)current_speed;
+  193   3                  OLED_Refresh(current_mode, current_speed, shown_key);
+  194   3              }
+  195   2      
+  196   2              /* 每 500ms 串口打印一次当前状态，便于现场演示串口通信 */
+  197   2              /* 32 位计数读取时短暂关中断，避免读到一半被中断改写 */
+  198   2              interrupt_global_disable();
+  199   2              now_tick = g_ms_tick;
+  200   2              interrupt_global_enable();
+  201   2      
+  202   2              if((uint32)(now_tick - print_tick) >= 500u)
+  203   2              {
+  204   3                  print_tick = now_tick;
+  205   3                  printf("mode=%s speed=%s key=%d\r\n",
+  206   3                         Mode_Name(current_mode), Speed_Name(current_speed), (uint16)last_key);
+  207   3              }
+  208   2          }
+  209   1      }
+
+
+Module Information          Static   Overlayable
+------------------------------------------------
+  code size            =      1199     ------
+  ecode size           =    ------     ------
+  data size            =    ------     ------
+  idata size           =    ------     ------
+  pdata size           =    ------     ------
+  xdata size           =        24     ------
+  xdata-const size     =    ------     ------
+  edata size           =    ------     ------
+  bit size             =    ------     ------
+  ebit size            =    ------     ------
+  bitaddressable size  =    ------     ------
+  ebitaddressable size =    ------     ------
+  far data size        =    ------     ------
+  huge data size       =    ------     ------
+  const size           =    ------     ------
+  hconst size          =        71     ------
+End of Module Information.
+
+
+C251 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

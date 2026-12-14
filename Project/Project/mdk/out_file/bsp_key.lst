@@ -1,0 +1,204 @@
+C251 COMPILER V5.60.0,  bsp_key                                                            08/12/26  22:26:30  PAGE 1   
+
+
+C251 COMPILER V5.60.0, COMPILATION OF MODULE bsp_key
+OBJECT MODULE PLACED IN .\out_file\bsp_key.obj
+COMPILER INVOKED BY: D:\keil-5\C251\BIN\C251.EXE bsp_key.c LARGE NOALIAS WARNINGLEVEL(3) OPTIMIZE(0,SIZE) BROWSE INCDIR(
+                    -..\..\libraries\zf_common;..\..\libraries\zf_components;..\..\libraries\zf_device;..\..\libraries\zf_driver;..\user;..\c
+                    -ode) DEBUG PRINT(.\out_file\bsp_key.lst) TABS(2) OBJECT(.\out_file\bsp_key.obj) 
+
+stmt  level    source
+
+    1          /********************************************************************************************************
+             -*************
+    2          * 文件名称          bsp_key.c
+    3          * 功能说明          2x3 矩阵按键驱动
+    4          *                   1) 行线开漏输出、列线上拉输入，逐行拉低扫描列电平
+    5          *                   2) 扫描、消抖、短按/长按判定全部放在 1ms 定时器中断里完成
+    6          *                   3) 主循环只通过 Key_Get_Event / Key_Get_LongEvent 取事件，不做延时消抖
+    7          *********************************************************************************************************
+             -***********/
+    8          #include "zf_common_headfile.h"
+    9          #include "app_config.h"
+   10          
+   11          /* 硬件引脚：行 R1/R2，列 C1/C2/C3 */
+   12          #define KEY_ROW1    IO_P16
+   13          #define KEY_ROW2    IO_P17
+   14          #define KEY_COL1    IO_P34
+   15          #define KEY_COL2    IO_P33
+   16          #define KEY_COL3    IO_P32
+   17          
+   18          /* 事件缓存：中断里写，主循环里取，因此加 volatile */
+   19          static volatile uint8 key_short_event = KEY_NONE;
+   20          static volatile uint8 key_long_event  = KEY_NONE;
+   21          
+   22          /*-------------------------------------------------------------------------------------------------------
+             -------------
+   23          * 函数简介     一次完整的矩阵扫描（行扫描法）
+   24          * 返回         KEY_NONE 无键按下；1~6 对应 R1C1..R2C3
+   25          *--------------------------------------------------------------------------------------------------------
+             -----------*/
+   26          static uint8 key_sample(void)
+   27          {
+   28   1          uint8 sample = KEY_NONE;
+   29   1      
+   30   1          /* 第一行拉低，第二行释放，读三列 */
+   31   1          gpio_set_level(KEY_ROW1, 0);
+   32   1          gpio_set_level(KEY_ROW2, 1);
+   33   1          if(0 == gpio_get_level(KEY_COL1))       sample = 1;
+   34   1          else if(0 == gpio_get_level(KEY_COL2))  sample = 2;
+   35   1          else if(0 == gpio_get_level(KEY_COL3))  sample = 3;
+   36   1      
+   37   1          /* 第二行拉低，第一行释放，读三列 */
+   38   1          gpio_set_level(KEY_ROW1, 1);
+   39   1          gpio_set_level(KEY_ROW2, 0);
+   40   1          if(0 == gpio_get_level(KEY_COL1))       sample = 4;
+   41   1          else if(0 == gpio_get_level(KEY_COL2))  sample = 5;
+   42   1          else if(0 == gpio_get_level(KEY_COL3))  sample = 6;
+   43   1      
+   44   1          /* 扫描结束，两行都释放（开漏输出高 = 高阻） */
+   45   1          gpio_set_level(KEY_ROW1, 1);
+   46   1          gpio_set_level(KEY_ROW2, 1);
+   47   1      
+   48   1          return sample;
+   49   1      }
+   50          
+   51          /*-------------------------------------------------------------------------------------------------------
+             -------------
+   52          * 函数简介     1ms 节拍任务：扫描 + 消抖 + 短按/长按状态机
+C251 COMPILER V5.60.0,  bsp_key                                                            08/12/26  22:26:30  PAGE 2   
+
+   53          * 说明         由 My_Timer_Task() 在 TIM0 中断中每 1ms 调用一次
+   54          *              消抖：连续 KEY_DEBOUNCE_MS 次采样一致才承认新状态
+   55          *              短按：按下后未满 KEY_LONG_MS 就松开，松开瞬间上报一次
+   56          *              长按：按住满 KEY_LONG_MS 立即上报（不等松开），随后松开不再上报短按
+   57          *--------------------------------------------------------------------------------------------------------
+             -----------*/
+   58          void Key_Tick(void)
+   59          {
+   60   1          static uint8  last_sample = KEY_NONE;   /* 上一次原始采样 */
+   61   1          static uint8  stable_key  = KEY_NONE;   /* 消抖后的稳定键值 */
+   62   1          static uint8  pressed_key = KEY_NONE;   /* 当前处于按下状态的键 */
+   63   1          static uint8  stable_cnt  = 0;          /* 稳定计数 */
+   64   1          static uint16 hold_ms     = 0;          /* 按住时长 */
+   65   1          static uint8  long_fired  = 0;          /* 本次按下是否已经报过长按 */
+   66   1          uint8 sample;
+   67   1      
+   68   1          sample = key_sample();
+   69   1      
+   70   1          /* 采样值变化则重新计时，连续一致达到门限才认为稳定 */
+   71   1          if(sample != last_sample)
+   72   1          {
+   73   2              last_sample = sample;
+   74   2              stable_cnt  = 0;
+   75   2          }
+   76   1          else if(stable_cnt < KEY_DEBOUNCE_MS)
+   77   1          {
+   78   2              stable_cnt++;
+   79   2          }
+   80   1      
+   81   1          if(stable_cnt >= KEY_DEBOUNCE_MS)
+   82   1          {
+   83   2              stable_key = sample;
+   84   2          }
+   85   1      
+   86   1          /* 稳定键值变化：说明松开或换键，此时结算上一次按下的键 */
+   87   1          if(stable_key != pressed_key)
+   88   1          {
+   89   2              if((KEY_NONE != pressed_key) && (0 == long_fired))
+   90   2              {
+   91   3                  key_short_event = pressed_key;      /* 松开即短按 */
+   92   3              }
+   93   2              pressed_key = stable_key;
+   94   2              hold_ms     = 0;
+   95   2              long_fired  = 0;
+   96   2          }
+   97   1      
+   98   1          /* 按住计时，满 800ms 上报长按 */
+   99   1          if(KEY_NONE != pressed_key)
+  100   1          {
+  101   2              if(hold_ms < KEY_LONG_MS)
+  102   2              {
+  103   3                  hold_ms++;
+  104   3              }
+  105   2              if((0 == long_fired) && (hold_ms >= KEY_LONG_MS))
+  106   2              {
+  107   3                  long_fired = 1;
+  108   3                  key_long_event = pressed_key;
+  109   3              }
+  110   2          }
+  111   1      }
+  112          
+  113          /*-------------------------------------------------------------------------------------------------------
+             -------------
+  114          * 函数简介     取短按事件（读一次即清空）
+  115          *--------------------------------------------------------------------------------------------------------
+             -----------*/
+C251 COMPILER V5.60.0,  bsp_key                                                            08/12/26  22:26:30  PAGE 3   
+
+  116          uint8 Key_Get_Event(void)
+  117          {
+  118   1          uint8 event;
+  119   1      
+  120   1          interrupt_global_disable();
+  121   1          event = key_short_event;
+  122   1          key_short_event = KEY_NONE;
+  123   1          interrupt_global_enable();
+  124   1      
+  125   1          return event;
+  126   1      }
+  127          
+  128          /*-------------------------------------------------------------------------------------------------------
+             -------------
+  129          * 函数简介     取长按事件（读一次即清空）
+  130          *--------------------------------------------------------------------------------------------------------
+             -----------*/
+  131          uint8 Key_Get_LongEvent(void)
+  132          {
+  133   1          uint8 event;
+  134   1      
+  135   1          interrupt_global_disable();
+  136   1          event = key_long_event;
+  137   1          key_long_event = KEY_NONE;
+  138   1          interrupt_global_enable();
+  139   1      
+  140   1          return event;
+  141   1      }
+  142          
+  143          /*-------------------------------------------------------------------------------------------------------
+             -------------
+  144          * 函数简介     矩阵键盘 GPIO 初始化
+  145          *--------------------------------------------------------------------------------------------------------
+             -----------*/
+  146          void My_Key_Init(void)
+  147          {
+  148   1          gpio_init(KEY_ROW1, GPO, 1, GPO_OPEN_DRAIN);
+  149   1          gpio_init(KEY_ROW2, GPO, 1, GPO_OPEN_DRAIN);
+  150   1          gpio_init(KEY_COL1, GPI, 1, GPI_PULL_UP);
+  151   1          gpio_init(KEY_COL2, GPI, 1, GPI_PULL_UP);
+  152   1          gpio_init(KEY_COL3, GPI, 1, GPI_PULL_UP);
+  153   1      }
+
+
+Module Information          Static   Overlayable
+------------------------------------------------
+  code size            =       522     ------
+  ecode size           =    ------     ------
+  data size            =    ------     ------
+  idata size           =    ------     ------
+  pdata size           =    ------     ------
+  xdata size           =        13     ------
+  xdata-const size     =    ------     ------
+  edata size           =    ------     ------
+  bit size             =    ------     ------
+  ebit size            =    ------     ------
+  bitaddressable size  =    ------     ------
+  ebitaddressable size =    ------     ------
+  far data size        =    ------     ------
+  huge data size       =    ------     ------
+  const size           =    ------     ------
+  hconst size          =        49     ------
+End of Module Information.
+
+
+C251 COMPILATION COMPLETE.  0 WARNING(S),  0 ERROR(S)

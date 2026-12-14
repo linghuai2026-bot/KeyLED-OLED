@@ -1,0 +1,107 @@
+/*********************************************************************************************************************
+* 文件名称          bsp_oled.c
+* 功能说明          OLED 显示封装：模式名称、速度档位、按键状态
+*                   屏幕 128x64，8x16 字库，一行最多 16 个字符
+********************************************************************************************************************/
+#include "zf_common_headfile.h"
+#include "app_config.h"
+#include "oled_test.h"
+#include <stdio.h>
+
+uint8  last_key       = 0;
+uint16 display_timer  = 0;
+
+
+/*-------------------------------------------------------------------------------------------------------------------
+* 函数简介     把字符串用空格补齐到固定宽度
+* 参数         buf    待补齐的缓冲区
+* 参数         width  目标宽度（字符数）
+* 说明         SSD1306 内存不会自动清除，长字串换短字串时会残留，
+*              所以每行都按固定宽度重写
+*------------------------------------------------------------------------------------------------------------------*/
+static void oled_pad(char *buf, uint8 width)
+{
+    uint8 len = 0;
+
+    while('\0' != buf[len])
+    {
+        len++;
+    }
+    while(len < width)
+    {
+        buf[len] = ' ';
+        len++;
+    }
+    buf[len] = '\0';
+}
+
+/*-------------------------------------------------------------------------------------------------------------------
+* 函数简介     模式名称
+*------------------------------------------------------------------------------------------------------------------*/
+char *Mode_Name(run_mode_t mode)
+{
+    switch(mode)
+    {
+        case MODE_FORWARD:  return "FORWARD";
+        case MODE_REVERSE:  return "REVERSE";
+        case MODE_ODD:      return "ODD";
+        case MODE_EVEN:     return "EVEN";
+        case MODE_BREATH:   return "BREATH";
+        case MODE_FLASH:    return "FLASH";
+        case MODE_HOLD:     return "HOLD";
+        default:            return "NONE";
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------------------------
+* 函数简介     速度档位名称
+*------------------------------------------------------------------------------------------------------------------*/
+char *Speed_Name(speed_mode_t speed)
+{
+    switch(speed)
+    {
+        case SPEED_LOW:     return "LOW";
+        case SPEED_HIGH:    return "HIGH";
+        default:            return "MID";
+    }
+}
+
+/*-------------------------------------------------------------------------------------------------------------------
+* 函数简介     OLED 初始化（软件 IIC：SCL=P1.5，SDA=P1.4）
+*------------------------------------------------------------------------------------------------------------------*/
+void My_OLED_Init(void)
+{
+    gpio_init(IO_P14, GPO, 1, GPO_OPEN_DRAIN);
+    gpio_init(IO_P15, GPO, 1, GPO_OPEN_DRAIN);
+
+    OLED_Init();
+    OLED_Clear();
+}
+
+/*-------------------------------------------------------------------------------------------------------------------
+* 函数简介     刷新三行显示
+* 参数         mode 运行模式，speed 速度档位，key 按键状态（0 表示已恢复）
+*------------------------------------------------------------------------------------------------------------------*/
+void OLED_Refresh(run_mode_t mode, speed_mode_t speed, uint8 key)
+{
+    char str_buf[17];
+
+    sprintf(str_buf, "Mode: %s", Mode_Name(mode));
+    oled_pad(str_buf, 14);
+    OLED_ShowString(0, 0, str_buf);
+
+    sprintf(str_buf, "Speed: %s", Speed_Name(speed));
+    oled_pad(str_buf, 14);
+    OLED_ShowString(0, 2, str_buf);
+
+    if(0 != key)
+    {
+        sprintf(str_buf, "Key State: %d", (uint16)key);
+    }
+    else
+    {
+        sprintf(str_buf, "Key State: 0");
+    }
+    oled_pad(str_buf, 14);
+    OLED_ShowString(0, 4, str_buf);
+}

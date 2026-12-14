@@ -1,0 +1,16 @@
+#ifndef _BSP_OLED_H_
+#define _BSP_OLED_H_
+
+#include "zf_common_headfile.h"
+#include "app_config.h"
+
+/* 全局变量，定义在 bsp_oled.c */
+extern uint8  last_key;         /* 最近一次按下的键值，0 表示无 */
+extern uint16 display_timer;    /* 按键显示倒计时，单位 ms */
+
+void My_OLED_Init(void);
+
+/* 刷新屏幕：显示当前模式、速度、按键状态 */
+void OLED_Refresh(run_mode_t mode, speed_mode_t speed, uint8 key);
+
+#endif

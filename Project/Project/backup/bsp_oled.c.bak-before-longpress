@@ -1,0 +1,41 @@
+#include "zf_common_headfile.h"
+#include "app_config.h"
+#include "oled_test.h"
+#include <stdio.h>
+
+
+uint8 last_key = 0;
+uint16 display_timer = 0;
+
+void My_OLED_Init(void) {
+    gpio_init(IO_P14, GPO, 1, GPO_OPEN_DRAIN); 
+    gpio_init(IO_P15, GPO, 1, GPO_OPEN_DRAIN); 
+    
+    OLED_Init();
+    OLED_Clear();
+}
+
+void OLED_Refresh(run_mode_t mode, speed_mode_t speed, uint8 key) {
+    char str_buf[32];
+    char *mode_str = "NONE   ";
+    char *speed_str = "MID  ";
+    if(mode == MODE_FORWARD) mode_str = "FORWARD";
+    else if(mode == MODE_REVERSE) mode_str = "REVERSE";
+    else if(mode == MODE_ODD) mode_str = "ODD    ";
+    else if(mode == MODE_EVEN) mode_str = "EVEN   ";
+    else if(mode == MODE_BREATH) mode_str = "BREATH ";
+    sprintf(str_buf, "Mode: %s", mode_str);
+    OLED_ShowString(0, 0, str_buf);
+    
+    if(speed == SPEED_LOW) speed_str = "LOW  ";
+    else if(speed == SPEED_HIGH) speed_str = "HIGH ";
+    sprintf(str_buf, "Speed: %s", speed_str);
+    OLED_ShowString(0, 2, str_buf);
+    
+    if(display_timer > 0) {
+        sprintf(str_buf, "Key State: %d  ", key);
+    } else {
+        sprintf(str_buf, "Key State: 0  ");
+    }
+    OLED_ShowString(0, 4, str_buf);
+}

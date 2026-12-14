@@ -1,0 +1,209 @@
+/* SSD1306兼容的128x64 OLED测试驱动。
+ * GPIO逐个初始化；下面的循环仅用于IIC逐位传输、清屏及字模转换。
+ * 控制器参考：https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf
+ */
+#include "zf_common_headfile.h"
+#include "oled_test.h"
+
+static uint8 test_oled_addr;
+static uint8 test_oled_ok;
+
+static uint8 test_iic_high(void)
+{
+    uint8 timeout;
+    gpio_high(IO_P15);
+    for(timeout = 0; timeout < 100; timeout++)
+    {
+        if(gpio_get_level(IO_P15)) { system_delay_us(4); return 1; }
+        system_delay_us(1);
+    }
+    return 0;
+}
+
+static void test_iic_stop(void)
+{
+    gpio_low(IO_P15);
+    gpio_low(IO_P14);
+    system_delay_us(4);
+    test_iic_high();
+    gpio_high(IO_P14);
+    system_delay_us(4);
+}
+
+static uint8 test_iic_start(void)
+{
+    gpio_high(IO_P14);
+    if(!test_iic_high()) return 0;
+    if(!gpio_get_level(IO_P14)) return 0;
+    gpio_low(IO_P14);
+    system_delay_us(4);
+    gpio_low(IO_P15);
+    return 1;
+}
+
+static uint8 test_iic_byte(uint8 value)
+{
+    uint8 i, ack;
+    for(i = 0; i < 8; i++)
+    {
+        gpio_set_level(IO_P14, (value & 0x80) != 0);
+        system_delay_us(4);
+        if(!test_iic_high()) { gpio_low(IO_P15); return 0; }
+        gpio_low(IO_P15);
+        value <<= 1;
+    }
+    gpio_high(IO_P14);
+    system_delay_us(4);
+    if(!test_iic_high()) { gpio_low(IO_P15); return 0; }
+    ack = !gpio_get_level(IO_P14);
+    gpio_low(IO_P15);
+    return ack;
+}
+
+static uint8 test_oled_probe(uint8 address)
+{
+    uint8 ok;
+    ok = test_iic_start();
+    if(ok) ok = test_iic_byte(address << 1);
+    test_iic_stop();
+    return ok;
+}
+
+static uint8 test_oled_begin(uint8 control)
+{
+    if(!test_iic_start()) { test_iic_stop(); return 0; }
+    if(!test_iic_byte(test_oled_addr << 1) || !test_iic_byte(control))
+    {
+        test_iic_stop();
+        return 0;
+    }
+    return 1;
+}
+
+static uint8 test_oled_command(uint8 command)
+{
+    uint8 ok;
+    if(!test_oled_begin(0x00)) return 0;
+    ok = test_iic_byte(command);
+    test_iic_stop();
+    return ok;
+}
+
+
+/* ==================== OLED初始化 ==================== */
+void OLED_Init(void)
+{
+    test_oled_ok = 0;
+    gpio_init(IO_P15, GPO, 1, GPO_OPEN_DRAIN); // SCL
+    gpio_init(IO_P14, GPO, 1, GPO_OPEN_DRAIN); // SDA
+    system_delay_ms(100);
+
+    if(test_oled_probe(0x3c)) test_oled_addr = 0x3c;
+    else if(test_oled_probe(0x3d)) test_oled_addr = 0x3d;
+    else
+    {
+        printf("OLED: no ACK at 3C/3D\r\n");
+        return;
+    }
+
+    /* 每条初始化命令单独写出，便于对照手册。 */
+    test_oled_ok = 1;
+    test_oled_ok &= test_oled_command(0xae); // 关闭显示
+    test_oled_ok &= test_oled_command(0xd5); // 时钟分频
+    test_oled_ok &= test_oled_command(0x80);
+    test_oled_ok &= test_oled_command(0xa8); // 64行
+    test_oled_ok &= test_oled_command(0x3f);
+    test_oled_ok &= test_oled_command(0xd3); // 显示偏移
+    test_oled_ok &= test_oled_command(0x00);
+    test_oled_ok &= test_oled_command(0x40); // 起始行
+    test_oled_ok &= test_oled_command(0x8d); // 电荷泵
+    test_oled_ok &= test_oled_command(0x14);
+    test_oled_ok &= test_oled_command(0x20); // 页寻址模式
+    test_oled_ok &= test_oled_command(0x02);
+    test_oled_ok &= test_oled_command(0xa1); // 水平方向
+    test_oled_ok &= test_oled_command(0xc8); // 垂直方向
+    test_oled_ok &= test_oled_command(0xda); // COM配置
+    test_oled_ok &= test_oled_command(0x12);
+    test_oled_ok &= test_oled_command(0x81); // 对比度
+    test_oled_ok &= test_oled_command(0x7f);
+    test_oled_ok &= test_oled_command(0xd9); // 预充电
+    test_oled_ok &= test_oled_command(0xf1);
+    test_oled_ok &= test_oled_command(0xdb); // VCOMH
+    test_oled_ok &= test_oled_command(0x40);
+    test_oled_ok &= test_oled_command(0xa4); // 显示RAM内容
+    test_oled_ok &= test_oled_command(0xa6); // 正常显示
+    test_oled_ok &= test_oled_command(0x2e); // 关闭滚动
+    test_oled_ok &= test_oled_command(0xaf); // 开启显示
+    printf("OLED addr=%02X init=%u\r\n", (uint16)test_oled_addr, (uint16)test_oled_ok);
+}
+
+uint8 OLED_IsReady(void) { return test_oled_ok; }
+
+/* ==================== 清屏与字符显示 ==================== */
+static uint8 OLED_SetPosition(uint8 column, uint8 page)
+{
+    if(!test_oled_command(0xb0 | page)) return 0;
+    if(!test_oled_command(column & 0x0f)) return 0;
+    return test_oled_command(0x10 | (column >> 4));
+}
+
+void OLED_Clear(void)
+{
+    uint8 page, column;
+    if(!test_oled_ok) return;
+    for(page = 0; page < 8; page++)
+    {
+        if(!OLED_SetPosition(0, page) || !test_oled_begin(0x40))
+        { test_oled_ok = 0; return; }
+        for(column = 0; column < 128; column++)
+        {
+            if(!test_iic_byte(0)) { test_oled_ok = 0; break; }
+        }
+        test_iic_stop();
+        if(!test_oled_ok) return;
+    }
+}
+
+/* column为字符列0..15；row为像素页0..6，一个字符占两页。 */
+void OLED_ShowChar(uint8 column, uint8 row, uint8 character)
+{
+    uint8 half, x, y, value;
+    if(!test_oled_ok || column > 15 || row > 6) return;
+    if(character < 32 || character > 126) character = 32;
+    for(half = 0; half < 2; half++)
+    {
+        if(!OLED_SetPosition(column * 8, row + half) || !test_oled_begin(0x40))
+        { test_oled_ok = 0; return; }
+        for(x = 0; x < 8; x++)
+        {
+            value = 0;
+            for(y = 0; y < 8; y++)
+            {
+                if(ascii_font_8x16[character - 32][half * 8 + y] & (0x01 << x))
+                    value |= 1 << y;
+            }
+            if(!test_iic_byte(value)) { test_oled_ok = 0; break; }
+        }
+        test_iic_stop();
+        if(!test_oled_ok) return;
+    }
+}
+
+void OLED_ShowString(uint8 column, uint8 row, char *text)
+{
+    while(*text && column < 16)
+    {
+        OLED_ShowChar(column, row, *text);
+        column++;
+        text++;
+    }
+}
+
+void OLED_ShowNumber(uint8 column, uint8 row, uint16 number)
+{
+    number %= 10000;
+    OLED_ShowChar(column,     row, '0' + number / 1000);
+    OLED_ShowChar(column + 1, row, '0' + number / 100 % 10);
+    OLED_ShowChar(column + 2, row, '0' + number / 10 % 10);
+    OLED_ShowChar(column + 3, row, '0' + number % 10);
+}

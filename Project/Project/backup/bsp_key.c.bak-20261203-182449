@@ -1,0 +1,45 @@
+#include "zf_common_headfile.h"
+#include "app_config.h"
+
+#define KEY_ROW1 P1_6
+#define KEY_ROW2 P1_7
+#define KEY_COL1 P3_4
+#define KEY_COL2 P3_3
+#define KEY_COL3 P3_2
+
+void My_Key_Init(void) {
+    gpio_init(KEY_ROW1, GPO, 1, GPO_OPEN_DRAIN);
+    gpio_init(KEY_ROW2, GPO, 1, GPO_OPEN_DRAIN);
+    gpio_init(KEY_COL1, GPI, 1, GPI_PULL_UP);
+    gpio_init(KEY_COL2, GPI, 1, GPI_PULL_UP);
+    gpio_init(KEY_COL3, GPI, 1, GPI_PULL_UP);
+}
+
+uint8_t Key_Scan(void) {
+    uint8_t current_key = 0;
+    static uint8_t last_key_val = 0;
+    
+    gpio_set_level(KEY_ROW1, 0); 
+    gpio_set_level(KEY_ROW2, 1);
+    if(gpio_get_level(KEY_COL1) == 0) current_key = 1;
+    if(gpio_get_level(KEY_COL2) == 0) current_key = 2;
+    if(gpio_get_level(KEY_COL3) == 0) current_key = 3;
+   
+    gpio_set_level(KEY_ROW1, 1); 
+    gpio_set_level(KEY_ROW2, 0);
+    if(gpio_get_level(KEY_COL1) == 0) current_key = 4;
+    if(gpio_get_level(KEY_COL2) == 0) current_key = 5;
+    if(gpio_get_level(KEY_COL3) == 0) current_key = 6;
+    
+    gpio_set_level(KEY_ROW1, 1);
+    gpio_set_level(KEY_ROW2, 1);
+    
+    if (current_key != 0 && current_key != last_key_val) {
+        last_key_val = current_key;
+        return current_key; 
+    }
+    if (current_key == 0) {
+        last_key_val = 0; 
+    }
+    return 0;
+}

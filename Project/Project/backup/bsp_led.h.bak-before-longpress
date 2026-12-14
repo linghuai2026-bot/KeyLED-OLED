@@ -1,0 +1,20 @@
+#ifndef _BSP_LED_H_
+#define _BSP_LED_H_
+
+#include "zf_common_headfile.h"
+#include "app_config.h"
+
+/* 8 路 LED 对应的引脚，定义在 bsp_led.c */
+extern gpio_pin_enum led_pins[8];
+
+/* 全局运行状态，定义在 bsp_led.c */
+extern run_mode_t   current_mode;
+extern speed_mode_t current_speed;
+extern uint8        run_index;
+extern uint16       pwm_duty;
+extern int8         pwm_dir;
+
+void My_LED_Init(void);
+void LED_Control(run_mode_t mode, speed_mode_t speed);
+
+#endif

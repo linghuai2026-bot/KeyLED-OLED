@@ -1,0 +1,28 @@
+#ifndef _APP_CONFIG_H_
+#define _APP_CONFIG_H_
+
+#include "zf_common_headfile.h"
+
+/* 运行模式 */
+typedef enum {
+    MODE_NONE = 0,
+    MODE_FORWARD,
+    MODE_REVERSE,
+    MODE_ODD,
+    MODE_EVEN,
+    MODE_BREATH
+} run_mode_t;
+
+/* 速度模式 */
+typedef enum {
+    SPEED_MID = 0,
+    SPEED_LOW,
+    SPEED_HIGH
+} speed_mode_t;
+
+/* 各功能模块的对外接口 */
+#include "bsp_led.h"
+#include "bsp_key.h"
+#include "bsp_oled.h"
+
+#endif

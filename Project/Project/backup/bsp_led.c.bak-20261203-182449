@@ -1,0 +1,45 @@
+#include "zf_common_headfile.h"
+#include "app_config.h"
+
+gpio_pin_enum led_pins[8] = {P0_3, P0_2, P0_1, P4_5, P2_7, P2_6, P2_3, P2_2};
+
+run_mode_t current_mode = MODE_NONE;
+speed_mode_t current_speed = SPEED_MID;
+uint8_t run_index = 0;
+uint16_t pwm_duty = 0;
+int8_t pwm_dir = 1;
+
+void My_LED_Init(void) {
+    for(int i=0; i<8; i++) {
+        gpio_init(led_pins[i], GPO, 1, GPO_PUSH_PULL); 
+    }
+   
+    pwm_init(PWMA_CH1P_P10, 1000, 0); 
+}
+
+void LED_Control(run_mode_t mode, speed_mode_t speed) {
+    for(int i=0; i<8; i++) {
+        gpio_set_level(led_pins[i], 1); 
+    }
+    
+    if(mode != MODE_BREATH) {
+        pwm_set_duty(PWMA_CH1P_P10, 0); 
+    }
+
+    switch(mode) {
+        case MODE_FORWARD:
+        case MODE_REVERSE:
+            gpio_set_level(led_pins[run_index], 0); 
+            break;
+        case MODE_ODD: 
+            if(run_index % 2 == 0) gpio_set_level(led_pins[run_index], 0);
+            break;
+        case MODE_EVEN: 
+            if(run_index % 2 != 0) gpio_set_level(led_pins[run_index], 0);
+            break;
+        case MODE_BREATH: 
+            pwm_set_duty(PWMA_CH1P_P10, pwm_duty); 
+            break;
+        default: break;
+    }
+}

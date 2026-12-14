@@ -1,0 +1,322 @@
+/* Hardware smoke test, included only by main.c. Uses the existing GPL library.
+ * OLED: SSD1306-compatible 128x64, 7-bit address auto probe 0x3c/0x3d.
+ * Standalone hardware test, not the assessment reference implementation.
+ */
+#ifndef HARDWARE_TEST_H
+#define HARDWARE_TEST_H
+
+#define TEST_LED_ACTIVE       0
+#define TEST_OLED_COL_OFFSET  0
+#define TEST_PWM_HZ           50
+#define TEST_PWM_MIN_US       1000
+#define TEST_PWM_MAX_US       2000
+#define TEST_PWM_CENTER_US    1500
+#define TEST_SWEEP_MIN_US     1250
+#define TEST_SWEEP_MAX_US     1750
+
+static gpio_pin_enum code test_led_pins[3] = {IO_P01, IO_P02, IO_P03};
+static gpio_pin_enum code test_rows[2] = {IO_P20, IO_P21};
+static gpio_pin_enum code test_cols[3] = {IO_P22, IO_P23, IO_P24};
+static volatile uint16 test_ms;
+static uint8 test_leds[3];
+static uint8 test_oled_addr, test_oled_ok, test_oled_inverse;
+static uint8 test_last_key, test_sweep;
+static int8 test_sweep_dir = 1;
+static uint16 test_pulse = TEST_PWM_CENTER_US, test_key_count;
+static char test_lines[4][17];
+static uint8 test_page_data[128];
+
+static void test_tick(void) { test_ms++; }
+
+/* Protect the multi-byte read on this target; preserve the interrupt state. */
+static uint16 test_now(void)
+{
+    uint16 value;
+    uint8 enabled;
+    enabled = EA;
+    EA = 0;
+    value = test_ms;
+    EA = enabled;
+    return value;
+}
+
+static void test_led_set(uint8 index, uint8 on)
+{
+    test_leds[index] = on;
+    gpio_set_level(test_led_pins[index], on ? TEST_LED_ACTIVE : !TEST_LED_ACTIVE);
+}
+
+static void test_pwm_set(uint16 us)
+{
+    if(us < TEST_PWM_MIN_US) us = TEST_PWM_MIN_US;
+    if(us > TEST_PWM_MAX_US) us = TEST_PWM_MAX_US;
+    test_pulse = us;
+    pwm_set_duty(PWMA_CH1P_P10,
+        (uint32)us * TEST_PWM_HZ * PWM_DUTY_MAX / 1000000UL);
+}
+
+/* Open-drain IIC with bounded SCL wait, so a bad OLED cannot hang the test. */
+static uint8 test_iic_high(void)
+{
+    uint8 timeout;
+    gpio_high(IO_P15);
+    for(timeout = 0; timeout < 100; timeout++)
+    {
+        if(gpio_get_level(IO_P15)) { system_delay_us(4); return 1; }
+        system_delay_us(1);
+    }
+    return 0;
+}
+
+static void test_iic_stop(void)
+{
+    gpio_low(IO_P15);
+    gpio_low(IO_P14);
+    system_delay_us(4);
+    test_iic_high();
+    gpio_high(IO_P14);
+    system_delay_us(4);
+}
+
+static uint8 test_iic_start(void)
+{
+    gpio_high(IO_P14);
+    if(!test_iic_high()) return 0;
+    if(!gpio_get_level(IO_P14)) return 0;
+    gpio_low(IO_P14);
+    system_delay_us(4);
+    gpio_low(IO_P15);
+    return 1;
+}
+
+static uint8 test_iic_byte(uint8 value)
+{
+    uint8 i, ack;
+    for(i = 0; i < 8; i++)
+    {
+        gpio_set_level(IO_P14, (value & 0x80) != 0);
+        system_delay_us(4);
+        if(!test_iic_high()) { gpio_low(IO_P15); return 0; }
+        gpio_low(IO_P15);
+        value <<= 1;
+    }
+    gpio_high(IO_P14);
+    system_delay_us(4);
+    if(!test_iic_high()) { gpio_low(IO_P15); return 0; }
+    ack = !gpio_get_level(IO_P14);
+    gpio_low(IO_P15);
+    return ack;
+}
+
+static uint8 test_oled_probe(uint8 address)
+{
+    uint8 ok;
+    ok = test_iic_start();
+    if(ok) ok = test_iic_byte(address << 1);
+    test_iic_stop();
+    return ok;
+}
+
+static uint8 test_oled_begin(uint8 control)
+{
+    if(!test_iic_start()) { test_iic_stop(); return 0; }
+    if(!test_iic_byte(test_oled_addr << 1) || !test_iic_byte(control))
+    {
+        test_iic_stop();
+        return 0;
+    }
+    return 1;
+}
+
+static uint8 test_oled_command(uint8 command)
+{
+    uint8 ok;
+    if(!test_oled_begin(0x00)) return 0;
+    ok = test_iic_byte(command);
+    test_iic_stop();
+    return ok;
+}
+
+static void test_oled_init(void)
+{
+    static uint8 code commands[] = {
+        0xae, 0xd5, 0x80, 0xa8, 0x3f, 0xd3, 0x00, 0x40,
+        0x8d, 0x14, 0x20, 0x02, 0xa1, 0xc8, 0xda, 0x12,
+        0x81, 0x7f, 0xd9, 0xf1, 0xdb, 0x40, 0xa4, 0xa6,
+        0x2e, 0xaf
+    };
+    uint8 i;
+    test_oled_ok = 0;
+    test_oled_inverse = 0;
+    if(test_oled_probe(0x3c)) test_oled_addr = 0x3c;
+    else if(test_oled_probe(0x3d)) test_oled_addr = 0x3d;
+    else
+    {
+        printf("OLED: no ACK at 3C/3D; check power, pullups, SCL=P15 SDA=P14\r\n");
+        return;
+    }
+    for(i = 0; i < sizeof(commands); i++)
+        if(!test_oled_command(commands[i])) return;
+    test_oled_ok = 1;
+    printf("OLED: ACK at 0x%02X (controller type not identified)\r\n",
+        (uint16)test_oled_addr);
+}
+
+/* Convert the library's row-oriented 8x16 glyphs into OLED page bytes.
+ * One page per update keeps matrix scanning responsive; no 1KB framebuffer.
+ */
+static void test_oled_page(uint8 page)
+{
+    uint8 ch, column, bit_index, character, value, i, row_base;
+    if(!test_oled_ok) return;
+    row_base = (page & 1) * 8;
+    for(ch = 0; ch < 16; ch++)
+    {
+        character = (uint8)test_lines[page / 2][ch];
+        if(character < 32 || character > 126) character = 32;
+        for(column = 0; column < 8; column++)
+        {
+            value = 0;
+            for(bit_index = 0; bit_index < 8; bit_index++)
+                if(ascii_font_8x16[character - 32][row_base + bit_index]
+                    & (0x80 >> column)) value |= (1 << bit_index);
+            test_page_data[ch * 8 + column] = value;
+        }
+    }
+    if(!test_oled_command(0xb0 | page)
+        || !test_oled_command(TEST_OLED_COL_OFFSET & 0x0f)
+        || !test_oled_command(0x10 | (TEST_OLED_COL_OFFSET >> 4)))
+    { test_oled_ok = 0; return; }
+    if(!test_oled_begin(0x40)) { test_oled_ok = 0; return; }
+    for(i = 0; i < 128; i++)
+        if(!test_iic_byte(test_page_data[i])) { test_oled_ok = 0; break; }
+    test_iic_stop();
+    if(!test_oled_ok) printf("OLED: transfer failed; K5 retries\r\n");
+}
+
+static void test_format_display(void)
+{
+    memset(test_lines, ' ', sizeof(test_lines));
+    sprintf(test_lines[0], "STC32 BOARD TEST");
+    sprintf(test_lines[1], "KEY:%u CNT:%04u", (uint16)test_last_key, test_key_count);
+    sprintf(test_lines[2], "PWM:%04uus SW:%u", test_pulse, (uint16)test_sweep);
+    sprintf(test_lines[3], "LED:%u%u%u A:%02X", (uint16)test_leds[0],
+        (uint16)test_leds[1], (uint16)test_leds[2], (uint16)test_oled_addr);
+    /* The renderer maps string terminators to blank pixels. */
+}
+
+/* Return 0 for released, 1..6 for one key, 255 for multiple keys. */
+static uint8 test_matrix_raw(void)
+{
+    uint8 row, col, count = 0, key = 0;
+    gpio_high(IO_P20);
+    gpio_high(IO_P21);
+    for(row = 0; row < 2; row++)
+    {
+        gpio_low(test_rows[row]);
+        system_delay_us(20);
+        for(col = 0; col < 3; col++)
+            if(!gpio_get_level(test_cols[col])) { key = row * 3 + col + 1; count++; }
+        gpio_high(test_rows[row]);
+    }
+    return (count > 1) ? 255 : key;
+}
+
+static void test_key_event(uint8 key)
+{
+    test_last_key = key;
+    test_key_count = (test_key_count + 1) % 10000;
+    if(key <= 3) test_led_set(key - 1, !test_leds[key - 1]);
+    switch(key)
+    {
+        case 1: test_sweep = 0; test_pwm_set(test_pulse + 50); break;
+        case 2: test_sweep = 0; test_pwm_set(test_pulse - 50); break;
+        case 3: test_sweep = 0; break;
+        case 4:
+            test_sweep = 0;
+            test_pwm_set(TEST_PWM_CENTER_US);
+            test_led_set(0, 0); test_led_set(1, 0); test_led_set(2, 0);
+            break;
+        case 5:
+            if(!test_oled_ok) test_oled_init();
+            else
+            {
+                test_oled_inverse = !test_oled_inverse;
+                test_oled_ok = test_oled_command(test_oled_inverse ? 0xa7 : 0xa6);
+            }
+            break;
+        case 6:
+            test_sweep = !test_sweep;
+            test_sweep_dir = 1;
+            if(test_sweep) test_pwm_set(TEST_PWM_CENTER_US);
+            break;
+    }
+    printf("K%u count=%u PWM=%uus sweep=%u LED=%u%u%u OLED=%u\r\n",
+        (uint16)key, test_key_count, test_pulse, (uint16)test_sweep,
+        (uint16)test_leds[0], (uint16)test_leds[1], (uint16)test_leds[2],
+        (uint16)test_oled_ok);
+}
+
+static void hardware_test_run(void)
+{
+    uint8 i, raw, candidate = 0, stable = 0, armed = 1, page = 0;
+    uint16 now, scan_time, change_time, sweep_time, display_time;
+    for(i = 0; i < 3; i++)
+        gpio_init(test_led_pins[i], GPO, !TEST_LED_ACTIVE, GPO_PUSH_PULL);
+    for(i = 0; i < 2; i++) gpio_init(test_rows[i], GPO, 1, GPO_OPEN_DRAIN);
+    for(i = 0; i < 3; i++) gpio_init(test_cols[i], GPI, 1, GPI_PULL_UP);
+    P2PU |= 0x1f; /* Pull up both released rows as well as the three columns. */
+    gpio_init(IO_P15, GPO, 1, GPO_OPEN_DRAIN);
+    gpio_init(IO_P14, GPO, 1, GPO_OPEN_DRAIN);
+    pwm_init(PWMA_CH1P_P10, TEST_PWM_HZ,
+        (uint32)TEST_PWM_CENTER_US * TEST_PWM_HZ * PWM_DUTY_MAX / 1000000UL);
+    printf("\r\nBOARD TEST: LED=P01/P02/P03; PWM=P10 50Hz\r\n");
+    printf("Matrix R=P20/P21 C=P22/P23/P24; OLED SCL=P15 SDA=P14\r\n");
+    for(i = 0; i < 3; i++)
+    {
+        test_led_set(i, 1); system_delay_ms(300); test_led_set(i, 0);
+    }
+    system_delay_ms(100);
+    test_oled_init();
+    tim0_irq_handler = test_tick;
+    pit_ms_init(TIM0_PIT, 1);
+    now = test_now();
+    scan_time = change_time = sweep_time = display_time = now;
+    while(1)
+    {
+        now = test_now();
+        if((uint16)(now - scan_time) >= 5)
+        {
+            scan_time = now;
+            raw = test_matrix_raw();
+            if(raw != candidate) { candidate = raw; change_time = now; }
+            if(raw == 255) armed = 0; /* Require a release after a key chord. */
+            if(candidate == 0 && (uint16)(now - change_time) >= 20) armed = 1;
+            if((uint16)(now - change_time) >= 20 && stable != candidate)
+            {
+                stable = candidate;
+                if(stable == 0) armed = 1;
+                else if(stable <= 6 && armed) { armed = 0; test_key_event(stable); }
+            }
+        }
+        if((uint16)(now - sweep_time) >= 100)
+        {
+            sweep_time = now;
+            if(test_sweep)
+            {
+                if(test_pulse >= TEST_SWEEP_MAX_US) test_sweep_dir = -1;
+                if(test_pulse <= TEST_SWEEP_MIN_US) test_sweep_dir = 1;
+                test_pwm_set((uint16)((int16)test_pulse + test_sweep_dir * 10));
+            }
+        }
+        if((uint16)(now - display_time) >= 25)
+        {
+            display_time = now;
+            if(page == 0) test_format_display();
+            test_oled_page(page);
+            page = (page + 1) & 7;
+        }
+    }
+}
+
+#endif
