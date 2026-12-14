@@ -1,0 +1,4 @@
+# 忽略所有隐藏文件/目录；保留 .gitignore 自身可被版本管理
+.*
+!.gitignore
+_extract/
