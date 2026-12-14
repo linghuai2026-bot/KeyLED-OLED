@@ -3,26 +3,26 @@
 
 #include "zf_common_headfile.h"
 
-/* ÔËÐÐÄ£Ê½ */
+/* è¿è¡Œæ¨¡å¼ */
 typedef enum {
     MODE_NONE = 0,
-    MODE_FORWARD,       /* key1 ¶Ì°´£ºÕýÏòÅÜÂíµÆ */
-    MODE_REVERSE,       /* key2 ¶Ì°´£º·´ÏòÅÜÂíµÆ */
-    MODE_ODD,           /* key3£ºÆæÊýµÆÒÀ´ÎµãÁÁ */
-    MODE_EVEN,          /* key4£ºÅ¼ÊýµÆÒÀ´ÎµãÁÁ */
-    MODE_BREATH,        /* key6£ºPWM ºôÎüµÆ */
-    MODE_FLASH,         /* ¸½¼ÓÌâ key1 ³¤°´£º8 µÆÕûÌåÁÁÃð½»ÌæÉÁË¸ */
-    MODE_HOLD           /* ¸½¼ÓÌâ key2 ³¤°´£ºµÆÍ£ÔÚµ±Ç°Î»ÖÃ²»¶¯ */
+    MODE_FORWARD,       /* key1 çŸ­æŒ‰ï¼šæ­£å‘è·‘é©¬ç¯ */
+    MODE_REVERSE,       /* key2 çŸ­æŒ‰ï¼šåå‘è·‘é©¬ç¯ */
+    MODE_ODD,           /* key3ï¼šå¥‡æ•°ç¯ä¾æ¬¡ç‚¹äº® */
+    MODE_EVEN,          /* key4ï¼šå¶æ•°ç¯ä¾æ¬¡ç‚¹äº® */
+    MODE_BREATH,        /* key6ï¼šPWM å‘¼å¸ç¯ */
+    MODE_FLASH,         /* é™„åŠ é¢˜ key1 é•¿æŒ‰ï¼š8 ç¯æ•´ä½“äº®ç­äº¤æ›¿é—ªçƒ */
+    MODE_HOLD           /* é™„åŠ é¢˜ key2 é•¿æŒ‰ï¼šç¯åœåœ¨å½“å‰ä½ç½®ä¸åŠ¨ */
 } run_mode_t;
 
-/* ËÙ¶ÈµµÎ» */
+/* é€Ÿåº¦æ¡£ä½ */
 typedef enum {
     SPEED_MID = 0,
     SPEED_LOW,
     SPEED_HIGH
 } speed_mode_t;
 
-/* ¸÷¹¦ÄÜÄ£¿éµÄ¶ÔÍâ½Ó¿Ú */
+/* å„åŠŸèƒ½æ¨¡å—çš„å¯¹å¤–æŽ¥å£ */
 #include "bsp_led.h"
 #include "bsp_key.h"
 #include "bsp_oled.h"

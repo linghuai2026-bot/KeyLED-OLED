@@ -4,20 +4,20 @@
 #include "zf_common_headfile.h"
 #include "app_config.h"
 
-/* 8 Â·ÆÕÍ¨ GPIO LED µÄÒı½Å±í£¬¶¨ÒåÔÚ bsp_led.c */
+/* 8 è·¯æ™®é€š GPIO LED çš„å¼•è„šè¡¨ï¼Œå®šä¹‰åœ¨ bsp_led.c */
 extern gpio_pin_enum led_pins[8];
 
-/* È«¾ÖÔËĞĞ×´Ì¬£¬¶¨ÒåÔÚ bsp_led.c */
+/* å…¨å±€è¿è¡ŒçŠ¶æ€ï¼Œå®šä¹‰åœ¨ bsp_led.c */
 extern run_mode_t   current_mode;
 extern speed_mode_t current_speed;
-extern uint8        run_index;      /* µ±Ç°µÆÎ»ÖÃ 0~7 */
-extern uint16       pwm_duty;       /* ºôÎüµÆÕ¼¿Õ±È 0~10000 */
-extern int8         pwm_dir;        /* ºôÎüµÆ·½Ïò£º+1 ±äÁÁ£¬-1 ±ä°µ */
-extern uint8        flash_on;       /* ¸½¼ÓÌâÉÁË¸ÏàÎ»£º1 È«ÁÁ£¬0 È«Ãğ */
+extern uint8        run_index;      /* å½“å‰ç¯ä½ç½® 0~7 */
+extern uint16       pwm_duty;       /* å‘¼å¸ç¯å ç©ºæ¯” 0~10000 */
+extern int8         pwm_dir;        /* å‘¼å¸ç¯æ–¹å‘ï¼š+1 å˜äº®ï¼Œ-1 å˜æš— */
+extern uint8        flash_on;       /* é™„åŠ é¢˜é—ªçƒç›¸ä½ï¼š1 å…¨äº®ï¼Œ0 å…¨ç­ */
 
 void My_LED_Init(void);
 
-/* °´µ±Ç°Ä£Ê½Ë¢ĞÂ LED Óë PWM Êä³ö */
+/* æŒ‰å½“å‰æ¨¡å¼åˆ·æ–° LED ä¸ PWM è¾“å‡º */
 void LED_Control(run_mode_t mode);
 
 #endif

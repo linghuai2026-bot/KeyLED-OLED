@@ -1,60 +1,60 @@
-/* SSD1306 ���ݵ� 128x64 OLED ���������� IIC��SCL = P1.5��SDA = P1.4��
+/* SSD1306 兼容的 128x64 OLED 驱动（软件 IIC：SCL = P1.5，SDA = P1.4）
  *
- * ��������ָ���
- *   1) ���߷�����ÿ�ε�ƽ�仯���� OLED_IIC_DELAY_US��
- *   2) ÿ�� IIC ���� ACK��ʧ�������ط������ OLED_RETRY �Σ���
- *   3) �����Դ桢���ŷ� 0xAF ����ʾ��
- *   4) ��©ǰ�ȿ��ڲ���������� GPO_OPEN_DRAIN ���� PxPU����
- *   5) �����лָ��ö� settle��������ѭ���� 100ms ��ס��������
+ * 抗干扰与恢复：
+ *   1) 总线放慢：每次电平变化后留 OLED_IIC_DELAY_US；
+ *   2) 每条 IIC 事务看 ACK，失败整条重发（最多 OLED_RETRY 次）；
+ *   3) 先清显存、最后才发 0xAF 开显示；
+ *   4) 开漏前先开内部上拉（逐飞 GPO_OPEN_DRAIN 不置 PxPU）；
+ *   5) 运行中恢复用短 settle，避免主循环被 100ms 堵住像死机。
  *
- * �������ο���https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf
+ * 控制器参考：https://cdn-shop.adafruit.com/datasheets/SSD1306.pdf
  */
 #include "zf_common_headfile.h"
 #include "oled_test.h"
 
-#define OLED_IIC_DELAY_US   8       /* ���� IIC �����ڣ�8us Լ 60kHz */
-#define OLED_RETRY          3       /* ������������ط����� */
-#define OLED_SETTLE_COLD_MS 20u     /* �ϵ��ʼ���ȴ� */
-#define OLED_SETTLE_FAST_MS 5u      /* �����лָ��ȴ� */
+#define OLED_IIC_DELAY_US   8       /* 软件 IIC 半周期，8us 约 60kHz */
+#define OLED_RETRY          3       /* 单条事务最多重发次数 */
+#define OLED_SETTLE_COLD_MS 20u     /* 上电初始化等待 */
+#define OLED_SETTLE_FAST_MS 5u      /* 运行中恢复等待 */
 
-static uint8 test_oled_addr;        /* ʵ��Ӧ��� 7 λ��ַ��0x3C �� 0x3D */
-static uint8 test_oled_ok;          /* 1 = ���������ѳ�ʼ����0 = ���� */
+static uint8 test_oled_addr;        /* 实际应答的 7 位地址：0x3C 或 0x3D */
+static uint8 test_oled_ok;          /* 1 = 屏在线且已初始化，0 = 掉线 */
 
-/* 128 �� 0������ʱ��ҳһ�η��� */
+/* 128 个 0，清屏时整页一次发完 */
 static uint8 oled_zero_buf[128];
 
 static const uint8 oled_cmd_af[1] = {0xAF};
 
-/* ��ʼ������������ⲻ�� 0xAF�����Դ���ɾ��ٿ���ʾ */
+/* 初始化命令表：故意不放 0xAF，等显存清干净再开显示 */
 static const uint8 oled_init_cmds[] =
 {
-    0xAE,               /* ����ʾ */
-    0xD5, 0x80,         /* ʱ�ӷ�Ƶ */
-    0xA8, 0x3F,         /* ��·���� = 64 �� */
-    0xD3, 0x00,         /* ��ʾƫ�� = 0 */
-    0x40,               /* ��ʼ�� = 0 */
-    0x8D, 0x14,         /* ����ɱ� */
-    0x20, 0x02,         /* ҳѰַģʽ */
-    0xA1,               /* ����ӳ�䣨���ҷ��� */
-    0xC8,               /* COM ɨ�跽�����·��� */
-    0xDA, 0x12,         /* COM �������� */
-    0x81, 0x7F,         /* �Աȶ� */
-    0xD9, 0xF1,         /* Ԥ������� */
+    0xAE,               /* 关显示 */
+    0xD5, 0x80,         /* 时钟分频 */
+    0xA8, 0x3F,         /* 多路复用 = 64 行 */
+    0xD3, 0x00,         /* 显示偏移 = 0 */
+    0x40,               /* 起始行 = 0 */
+    0x8D, 0x14,         /* 开电荷泵 */
+    0x20, 0x02,         /* 页寻址模式 */
+    0xA1,               /* 段重映射（左右方向） */
+    0xC8,               /* COM 扫描方向（上下方向） */
+    0xDA, 0x12,         /* COM 引脚配置 */
+    0x81, 0x7F,         /* 对比度 */
+    0xD9, 0xF1,         /* 预充电周期 */
     0xDB, 0x40,         /* VCOMH */
-    0xA4,               /* ��ʾ�����Դ� */
-    0xA6,               /* ������ʾ���Ƿ�ɫ�� */
-    0x2E                /* �ع��� */
+    0xA4,               /* 显示跟随显存 */
+    0xA6,               /* 正常显示（非反色） */
+    0x2E                /* 关滚动 */
 };
 
 /*-------------------------------------------------------------------------------------------------------------------
-* �������     ���� IIC ����ʱ��
+* 函数简介     软件 IIC 基础时序
 *------------------------------------------------------------------------------------------------------------------*/
 static void test_iic_delay(void)
 {
     system_delay_us(OLED_IIC_DELAY_US);
 }
 
-/* �ȿ��ڲ����������п�©��GPO_OPEN_DRAIN ֻ��ģʽλ������ PxPU */
+/* 先开内部上拉，再切开漏：GPO_OPEN_DRAIN 只改模式位，不置 PxPU */
 static void oled_bus_gpio_init(void)
 {
     gpio_init(IO_P14, GPI, 1, GPI_PULL_UP);     /* SDA */
@@ -63,7 +63,7 @@ static void oled_bus_gpio_init(void)
     gpio_init(IO_P15, GPO, 1, GPO_OPEN_DRAIN);
 }
 
-/* �ͷ� SCL ��������ı�� */
+/* 释放 SCL 并等它真的变高 */
 static uint8 test_iic_high(void)
 {
     uint8 timeout;
@@ -87,22 +87,22 @@ static void test_iic_stop(void)
     gpio_low(IO_P14);
     test_iic_delay();
     test_iic_high();
-    gpio_high(IO_P14);                  /* SCL ��ʱ SDA �ɵͱ�� = ֹͣλ */
+    gpio_high(IO_P14);                  /* SCL 高时 SDA 由低变高 = 停止位 */
     test_iic_delay();
 }
 
 static uint8 test_iic_start(void)
 {
-    gpio_high(IO_P14);                  /* ���ͷ� SDA */
+    gpio_high(IO_P14);                  /* 先释放 SDA */
     if(!test_iic_high())                { return 0; }
     if(!gpio_get_level(IO_P14))         { return 0; }
-    gpio_low(IO_P14);                   /* SCL ��ʱ SDA �ɸ߱�� = ��ʼλ */
+    gpio_low(IO_P14);                   /* SCL 高时 SDA 由高变低 = 起始位 */
     test_iic_delay();
     gpio_low(IO_P15);
     return 1;
 }
 
-/* ��һ���ֽڣ����� 1 = �ӻ�Ӧ��0 = ûӦ�𣨻� SCL �����ߣ� */
+/* 发一个字节，返回 1 = 从机应答，0 = 没应答（或 SCL 拉不高） */
 static uint8 test_iic_byte(uint8 value)
 {
     uint8 i, ack;
@@ -120,7 +120,7 @@ static uint8 test_iic_byte(uint8 value)
         value <<= 1;
     }
 
-    gpio_high(IO_P14);                  /* �ͷ� SDA����Ӧ�� */
+    gpio_high(IO_P14);                  /* 释放 SDA，读应答 */
     test_iic_delay();
     if(!test_iic_high())
     {
@@ -133,7 +133,7 @@ static uint8 test_iic_byte(uint8 value)
 }
 
 /*-------------------------------------------------------------------------------------------------------------------
-* �������     һ�������� IIC д����
+* 函数简介     一次完整的 IIC 写事务
 *------------------------------------------------------------------------------------------------------------------*/
 static uint8 test_oled_write(uint8 control, const uint8 *buf, uint8 len)
 {
@@ -173,7 +173,7 @@ static uint8 test_oled_probe(uint8 address)
 }
 
 /*-------------------------------------------------------------------------------------------------------------------
-* �������     �� 8 ҳ�Դ�ȫ��д 0
+* 函数简介     把 8 页显存全部写 0
 *------------------------------------------------------------------------------------------------------------------*/
 static uint8 oled_clear_ram(void)
 {
@@ -192,7 +192,7 @@ static uint8 oled_clear_ram(void)
 }
 
 /*-------------------------------------------------------------------------------------------------------------------
-* �������     ��ʼ�����ģ�settle_ms �����ϵ��������лָ�
+* 函数简介     初始化核心：settle_ms 区分上电与运行中恢复
 *------------------------------------------------------------------------------------------------------------------*/
 static void oled_init_core(uint16 settle_ms)
 {
@@ -259,7 +259,7 @@ uint8 OLED_IsReady(void)
     return test_oled_ok;
 }
 
-/* ���� 0xAF������λ�ɹ���ʾʱ�Կ��� ACK���迿������������ */
+/* 补发 0xAF：被复位成关显示时仍可能 ACK，需靠这条命令拉回 */
 uint8 OLED_DisplayOn(void)
 {
     if(!test_oled_ok) { return 0; }

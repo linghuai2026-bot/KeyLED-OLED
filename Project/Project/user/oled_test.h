@@ -3,10 +3,10 @@
 
 #include "zf_common_typedef.h"
 
-void OLED_Init(void);            /* ÉÏµç³õÊ¼»¯£¨ÉÔ³¤ settle£© */
-void OLED_RecoverInit(void);     /* ÔËĞĞÖĞ¿ìËÙ»Ö¸´£¨¶Ì settle£¬±ÜÃâÖ÷Ñ­»·¼ÙËÀ£© */
+void OLED_Init(void);            /* ä¸Šç”µåˆå§‹åŒ–ï¼ˆç¨é•¿ settleï¼‰ */
+void OLED_RecoverInit(void);     /* è¿è¡Œä¸­å¿«é€Ÿæ¢å¤ï¼ˆçŸ­ settleï¼Œé¿å…ä¸»å¾ªç¯å‡æ­»ï¼‰ */
 uint8 OLED_IsReady(void);
-uint8 OLED_DisplayOn(void);      /* ²¹·¢ 0xAF£»1=³É¹¦£¬0=Ê§°ÜÇÒÒÑ±êµôÏß */
+uint8 OLED_DisplayOn(void);      /* è¡¥å‘ 0xAFï¼›1=æˆåŠŸï¼Œ0=å¤±è´¥ä¸”å·²æ ‡æ‰çº¿ */
 
 void OLED_Clear(void);
 void OLED_ShowChar(uint8 column, uint8 row, uint8 character);

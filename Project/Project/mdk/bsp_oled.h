@@ -4,18 +4,18 @@
 #include "zf_common_headfile.h"
 #include "app_config.h"
 
-/* È«¾Ö±äÁ¿£¬¶¨ÒåÔÚ bsp_oled.c */
-extern uint8  last_key;         /* ×î½üÒ»´Î´¥·¢µÄ¼üÖµ£¬0 ±íÊ¾ÎŞ */
-extern uint16 display_timer;    /* °´¼ü×´Ì¬ÏÔÊ¾µ¹¼ÆÊ±£¬µ¥Î» ms£¬3s ºó¹éÁã */
+/* å…¨å±€å˜é‡ï¼Œå®šä¹‰åœ¨ bsp_oled.c */
+extern uint8  last_key;         /* æœ€è¿‘ä¸€æ¬¡è§¦å‘çš„é”®å€¼ï¼Œ0 è¡¨ç¤ºæ—  */
+extern uint16 display_timer;    /* æŒ‰é”®çŠ¶æ€æ˜¾ç¤ºå€’è®¡æ—¶ï¼Œå•ä½ msï¼Œ3s åå½’é›¶ */
 
 void My_OLED_Init(void);
-/* OLED µôÏß / ±»¸´Î»×Ô»Ö¸´£»·µ»Ø 1 ±íÊ¾¸Õ»Ö¸´¡¢ĞèÒªÖØ»­Ò»´Î */
+/* OLED æ‰çº¿ / è¢«å¤ä½è‡ªæ¢å¤ï¼›è¿”å› 1 è¡¨ç¤ºåˆšæ¢å¤ã€éœ€è¦é‡ç”»ä¸€æ¬¡ */
 uint8 OLED_Watchdog(void);
 
-/* Ë¢ĞÂÆÁÄ»£º³É¹¦·µ»Ø 1£¬Ê§°Ü·µ»Ø 0£¨´ËÊ±²»Òª¸üĞÂÏÔÊ¾»º´æ£© */
+/* åˆ·æ–°å±å¹•ï¼šæˆåŠŸè¿”å› 1ï¼Œå¤±è´¥è¿”å› 0ï¼ˆæ­¤æ—¶ä¸è¦æ›´æ–°æ˜¾ç¤ºç¼“å­˜ï¼‰ */
 uint8 OLED_Refresh(run_mode_t mode, speed_mode_t speed, uint8 key);
 
-/* Ä£Ê½/µµÎ»Ãû³Æ£¬¹© OLED Óë´®¿Ú´òÓ¡¹²ÓÃ */
+/* æ¨¡å¼/æ¡£ä½åç§°ï¼Œä¾› OLED ä¸ä¸²å£æ‰“å°å…±ç”¨ */
 char *Mode_Name(run_mode_t mode);
 char *Speed_Name(speed_mode_t speed);
 
